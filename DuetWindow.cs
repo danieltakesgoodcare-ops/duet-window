@@ -30,6 +30,7 @@ static class Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint key);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
 
 class Settings {
@@ -53,6 +54,8 @@ class Settings {
 
 static class Core {
     public const string Page = "https://claude.ai/duet";
+    /// <summary>With its full path, so a file of the same name next to this app can't be started instead</summary>
+    public static string Notepad { get { return Path.Combine(Environment.SystemDirectory, "notepad.exe"); } }
     public static string Profile { get { return Path.Combine(Settings.Dir, "browser"); } }
     public static string FindBrowser(string wanted) {
         if (wanted != "" && File.Exists(wanted)) return wanted;
@@ -102,8 +105,11 @@ static class Core {
         return places.Find(File.Exists);
     }
     /// <summary>Claude Code's own Remote Control in a normal, visible window. The folder is never part of a command line</summary>
-    public static ProcessStartInfo LinkStart(string claude, string folder, string configDir) {
-        var i = new ProcessStartInfo(claude, "remote-control") { WorkingDirectory = folder, UseShellExecute = false };
+    public static ProcessStartInfo LinkStart(string claude, string folder, string configDir) { return ClaudeStart(claude, "remote-control", folder, configDir); }
+    /// <summary>Claude Code by itself, so it can show its question whether you trust the folder. Only you answer that</summary>
+    public static ProcessStartInfo TrustStart(string claude, string folder, string configDir) { return ClaudeStart(claude, "", folder, configDir); }
+    static ProcessStartInfo ClaudeStart(string claude, string what, string folder, string configDir) {
+        var i = new ProcessStartInfo(claude, what) { WorkingDirectory = folder, UseShellExecute = false };
         i.EnvironmentVariables.Remove("CLAUDE_CONFIG_DIR"); if (configDir != "") i.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = configDir;
         foreach (var k in new[] { "ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT" }) i.EnvironmentVariables.Remove(k);
         return i;
@@ -123,7 +129,7 @@ class Tray : Form {
         m.Items.Add("Choose the laptop link's folder...", null, (s, e) => Choose());
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add(start = new ToolStripMenuItem("Start with Windows", null, (s, e) => Autostart(!IsAuto())));
-        m.Items.Add("Settings file", null, (s, e) => { set.Save(); Process.Start("notepad.exe", "\"" + Path.Combine(Settings.Dir, "settings.ini") + "\""); });
+        m.Items.Add("Settings file", null, (s, e) => { set.Save(); Process.Start(new ProcessStartInfo(Core.Notepad, "\"" + Path.Combine(Settings.Dir, "settings.ini") + "\"") { UseShellExecute = false }); });
         m.Items.Add("Exit", null, (s, e) => Application.Exit());
         m.Opening += (s, e) => { onTop.Checked = set.OnTop; start.Checked = IsAuto(); linkItem.Text = Linked() ? "Laptop link is on (close its window to stop it)" : "Start the laptop link"; linkItem.Enabled = !Linked(); };
         icon.Icon = Draw(); icon.Text = "Duet Window (unofficial)"; icon.ContextMenuStrip = m; icon.Visible = true;
@@ -162,7 +168,15 @@ class Tray : Form {
         var c = Core.FindClaude(); if (c == null) { Say("Claude Code isn't installed. See code.claude.com/docs"); return; }
         if (!Directory.Exists(set.Folder) && !Choose()) return;
         if (MessageBox.Show("Claude Code's Remote Control starts in\n" + set.Folder + "\n\nDuet can then hand it jobs for this folder. Claude Code still asks you before risky steps, as you set it up. Close its window to end the link.", "Start the laptop link?", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        try { link = Process.Start(Core.LinkStart(c, set.Folder, set.ClaudeConfigDir)); } catch (System.ComponentModel.Win32Exception e) { Say("It didn't start: " + e.Message); }
+        try { link = Process.Start(Core.LinkStart(c, set.Folder, set.ClaudeConfigDir)); } catch (System.ComponentModel.Win32Exception e) { Say("It didn't start: " + e.Message); return; }
+        // Claude Code ends at once in a folder it doesn't know, or without a sign-in. Its window is gone before anyone can read why
+        int n = 0; var t = new System.Windows.Forms.Timer { Interval = 1000 };
+        t.Tick += (s, e) => { if (Linked()) { if (++n >= 15) t.Dispose(); return; } t.Dispose(); if (link.ExitCode != 0) Trust(c); };
+        t.Start();
+    }
+    void Trust(string claude) {
+        if (MessageBox.Show("Claude Code ended right away. Most often it doesn't know this folder yet, or you aren't signed in.\n\nOpen Claude Code in\n" + set.Folder + "\nnow? Answer its questions there, type /exit, then start the laptop link again.", "The laptop link didn't start", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+        try { Process.Start(Core.TrustStart(claude, set.Folder, set.ClaudeConfigDir)); } catch (System.ComponentModel.Win32Exception e) { Say("It didn't start: " + e.Message); }
     }
     static bool IsAuto() { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(Name_) != null; }
     static void Autostart(bool on) { using (var k = Registry.CurrentUser.CreateSubKey(RunKey)) if (on) k.SetValue(Name_, "\"" + Application.ExecutablePath + "\" --quiet"); else k.DeleteValue(Name_, false); }
@@ -186,7 +200,8 @@ static class Program {
         ok("only claude.ai opens", Core.BrowserArgs("p").StartsWith("--app=https://claude.ai/duet ")); ok("app window, not a tab", Core.IsAppTitle("Claude Duet - Claude") && !Core.IsAppTitle("Start - Personal - Microsoft\u200b Edge") && !Core.IsAppTitle("x - Google Chrome") && !Core.IsAppTitle("")); ok("a browser is found", Core.FindBrowser("") != null);
         Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", "other"); Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "x");
         var i = Core.LinkStart("claude.exe", "C:\\my & folder", ""); ok("link: folder stays out of the command", i.Arguments == "remote-control" && i.WorkingDirectory == "C:\\my & folder" && !i.UseShellExecute);
-        ok("link: right login, no key passed on", !i.EnvironmentVariables.ContainsKey("CLAUDE_CONFIG_DIR") && !i.EnvironmentVariables.ContainsKey("ANTHROPIC_API_KEY")); ok("link: chosen login", Core.LinkStart("c", "C:\\", "D:\\cfg").EnvironmentVariables["CLAUDE_CONFIG_DIR"] == "D:\\cfg");
+        ok("link: right login, no key passed on", !i.EnvironmentVariables.ContainsKey("CLAUDE_CONFIG_DIR") && !i.EnvironmentVariables.ContainsKey("ANTHROPIC_API_KEY")); ok("first visit: Claude Code asks by itself", Core.TrustStart("c", "C:\\", "").Arguments == ""); ok("link: chosen login", Core.LinkStart("c", "C:\\", "D:\\cfg").EnvironmentVariables["CLAUDE_CONFIG_DIR"] == "D:\\cfg");
+        ok("Windows' own Notepad", Path.IsPathRooted(Core.Notepad) && File.Exists(Core.Notepad)); ok("the browser has a full path", Path.IsPathRooted(Core.FindBrowser("") ?? ""));
         using (var ic = Tray.Draw()) ok("icon", ic.Width == 32);
         Console.WriteLine(bad == 0 ? "all right" : bad + " wrong"); return bad;
     }
@@ -194,7 +209,7 @@ static class Program {
         if (a.Length > 0 && a[0] == "--test") return Test();
         bool first; using (var one = new Mutex(true, "Local\\DuetWindow", out first)) using (var again = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\DuetWindowShow")) {
             if (!first) { again.Set(); return 0; }
-            Application.EnableVisualStyles(); using (var t = new Tray(again, a.Length > 0 && a[0] == "--quiet")) Application.Run(); return 0;
+            Win.SetProcessDPIAware(); Application.EnableVisualStyles(); using (var t = new Tray(again, a.Length > 0 && a[0] == "--quiet")) Application.Run(); return 0;
         }
     }
 }

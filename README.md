@@ -30,7 +30,8 @@ Duet runs in the cloud and can't see files on a Windows computer. Claude Code ca
 
 1. Install [Claude Code](https://code.claude.com/docs) and sign in with the same account.
 2. Right-click the tray icon and choose **Start the laptop link**. Pick one project folder, not your whole user folder.
-3. In Duet's settings, allow access to Claude Code sessions. Then ask Duet for something in that folder.
+3. The first time in a new folder, Claude Code has to ask you whether you trust it. The app offers to open it for that: answer, type `/exit`, and start the link again.
+4. In Duet's settings, allow access to Claude Code sessions. Then ask Duet for something in that folder.
 
 Claude Code still asks before risky steps, the way you set it up. Close its window to end the link. It is off until you start it.
 
