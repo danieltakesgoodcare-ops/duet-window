@@ -4,6 +4,10 @@ Claude Duet has apps for iPhone, Android and Mac, but none for Windows (as of De
 
 **Unofficial.** Not made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic. You need your own Claude account with a plan that includes Duet.
 
+**▶ [Watch the start-to-finish tour (MP4)](docs/tour.mp4)**
+
+[![Watch the Duet Window start-to-finish tour](docs/tour.jpg)](docs/tour.mp4)
+
 ## What it does
 
 - Opens `claude.ai/duet` in its own window, without tabs or an address bar
